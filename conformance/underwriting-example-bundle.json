@@ -1,68 +1,99 @@
 {
   "admission_receipt": {
-    "action_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "admission_id": "adm-1",
-    "authority_receipt_digest": "sha256:c8781f505261abf77fa4ff1feefa122ee7d55ccbed70ca5848b0d10e586c6f96",
-    "control_event_digest": "sha256:a386ac687c43a31c64b159791e247e88e8abaf76a6874c834e4790d8e9af5f5b",
-    "control_mode": "approval",
+    "action_digest": "sha256:1904ad3c84e7853dda02a1f069db8175b223f5c7e6dc781dc16f221d410dd793",
+    "admission_id": "adm-181fce4a520c5a73f75f3882c9f34687",
+    "authority_receipt_digest": "sha256:26ffc960e96b97cf3e64d293a7f63174c658f9527382e7440f1e78ab76443c90",
+    "control_event_digest": "sha256:2fce6f3ae5597353aec353ae6a9e418db43ff3c6665d6535c2818382c267b249",
+    "control_mode": "human_approved",
     "decision": "admit",
-    "declaration_digest": "sha256:69940e014bdeeabc7edbeaff812473b36e9dc6e039a2c34b5c11b970de107dae",
+    "declaration_digest": "sha256:758891b650d526a95e4d22bfa855baddd7881ff845d37100b32e3588ffdca549",
     "delegation_id": "del-1",
-    "expires_at": "2026-08-05T20:30:00Z",
-    "issued_at": "2026-08-05T20:00:00Z",
-    "policy_digest": "sha256:336b0b00aeda9f8426063a28469de47c7cb2c5b1ba24f3b8ad526704f42abb94",
+    "expires_at": "2026-12-11T20:30:00Z",
+    "issued_at": "2026-12-11T20:00:00Z",
+    "nonce": "0123456789abcdef",
+    "policy_digest": "sha256:ca8fc8574242dcb7b618a8646e813767423f409c8346fe4ba07a1524d150b56f",
     "principal_id": "human-1",
     "request_id": "req-1",
-    "schema": "admission-receipt/v1",
+    "schema": "border-admission/v1",
     "subject_id": "agent-1"
   },
   "authority": {
-    "action_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "action_digest": "sha256:1904ad3c84e7853dda02a1f069db8175b223f5c7e6dc781dc16f221d410dd793",
     "decision": "allow",
     "delegation_id": "del-1",
+    "expires_at": "2026-12-11T20:30:00Z",
+    "issued_at": "2026-12-11T19:58:00Z",
+    "key_id": "authority-key-1",
+    "not_before": "2026-12-11T19:55:00Z",
     "principal_id": "human-1",
     "receipt_id": "authority-1",
     "request_id": "req-1",
+    "signature": "wB6v5U5fZyLTZK8PG0QOXz6ZOSb4nU+rpFUJSdCJQuxYV/EzaLHtDzche2b1q+DAQePE284I9nj0/3DWXpxBDg==",
     "status": "active",
     "subject_id": "agent-1"
   },
   "control_event": {
-    "action_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "authentication_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-    "authority_ref": "authority-1",
+    "action_digest": "sha256:1904ad3c84e7853dda02a1f069db8175b223f5c7e6dc781dc16f221d410dd793",
+    "authentication_digest": "sha256:2acc7a7c7772495f8f61b40e4f63d6cf9391bdbd288c77f20c5f22e608a5d399",
+    "authority_ref": "human-authority-1",
     "co_approvers": [],
-    "event_id": "hce-1",
+    "event_id": "control-1",
+    "expires_at": "2026-12-11T20:10:00Z",
     "human_id": "human-1",
+    "key_id": "human-authority-key-1",
     "mode": "approval",
+    "nonce": "fedcba9876543210",
+    "not_before": "2026-12-11T19:59:00Z",
     "original_decision": "secondary",
-    "role": "owner"
+    "policy_version": "7",
+    "reason": "Reviewed exact payment request",
+    "request_id": "req-1",
+    "role": "owner",
+    "schema": "human-control/v1",
+    "signature": "Yat520kTYXP0iLO40N941tDdM4796a7PQ45F0YWiJSsfYlVNXTUWhi2iNP2ablz+f7ipwxaNU6chi8TrWKoeCg==",
+    "subject_id": "agent-1"
   },
   "declaration": {
     "action": {
-      "target": "https://runtime.example/issues/7",
-      "type": "http.get"
+      "payload_digest": "sha256:25dfb2fd1beefa5232eb4a3fc33075fcdbbeda74836a09ac4fd682e1c506477c",
+      "target": "vendor.example/invoices/123",
+      "type": "payment.release"
     },
-    "audience": "runtime.example",
+    "audience": "payments.example",
+    "created_at": "2026-12-11T19:59:00Z",
     "delegation_id": "del-1",
-    "expires_at": "2026-08-05T21:00:00Z",
-    "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expires_at": "2026-12-11T21:00:00Z",
+    "manifest_digest": "sha256:20943bc55b416687f591a0b0b44bbdc7ede992fc5e9889cf8307ce1e22e1d03b",
     "nonce": "0123456789abcdef",
-    "not_before": "2026-08-05T19:59:00Z",
+    "not_before": "2026-12-11T19:59:00Z",
     "principal_id": "human-1",
-    "purpose": "Inspect repository issue 7",
+    "purpose": "Release one approved vendor payment for invoice 123",
     "request_id": "req-1",
     "schema": "trip-declaration/v1",
     "subject_id": "agent-1"
   },
   "policy": {
-    "audience": "runtime.example",
+    "audience": "payments.example",
     "override_permitted": false,
     "permitted_routes": [
-      "http.get"
+      {
+        "action_type": "payment.release",
+        "target": "vendor.example/invoices/123"
+      }
     ],
-    "policy_digest": "computed-by-runner",
-    "policy_id": "runtime-routes",
+    "policy_digest": "sha256:ca8fc8574242dcb7b618a8646e813767423f409c8346fe4ba07a1524d150b56f",
+    "policy_id": "payments-routes",
     "policy_version": "7",
-    "requires_human_approval": false
+    "requires_human_approval": true
+  },
+  "stamp": {
+    "payload": "eyJfdHlwZSI6Imh0dHBzOi8vaW4tdG90by5pby9TdGF0ZW1lbnQvdjEiLCJwcmVkaWNhdGUiOnsiYmluZGluZ3MiOnsiYWN0aW9uX2RpZ2VzdCI6InNoYTI1NjoxOTA0YWQzYzg0ZTc4NTNkZGEwMmExZjA2OWRiODE3NWIyMjNmNWM3ZTZkYzc4MWRjMTZmMjIxZDQxMGRkNzkzIiwiYWRtaXNzaW9uX3JlY2VpcHRfZGlnZXN0Ijoic2hhMjU2OmZiYmZiOTE4OWI0MWNiNDEzMjg3ZTdjODQ5M2Y4YzFjY2ZjNGQ0NmNhMWQ5OTIxMjExMTRjZWM4NGU0YTA0ZTUiLCJhdXRob3JpdHlfcmVjZWlwdF9kaWdlc3QiOiJzaGEyNTY6MjZmZmM5NjBlOTZiOTdjZjNlNjRkMjkzYTdmNjMxNzRjNjU4Zjk1MjczODJlNzQ0MGYxZTc4YWI3NjQ0M2M5MCIsImNvbnRyb2xfZXZlbnRfZGlnZXN0Ijoic2hhMjU2OjJmY2U2ZjNhZTU1OTczNTNhZWMzNTNhZTZhOWU0MThkYjQzZmYzYzY2NjVkNjUzNWMyODE4MzgyYzI2N2IyNDkiLCJkZWNpc2lvbl9wb2ludCI6ImdhdGU6cGF5bWVudHMtYXBpIiwiZGVjbGFyYXRpb25fZGlnZXN0Ijoic2hhMjU2Ojc1ODg5MWI2NTBkNTI2YTk1ZTRkMjJiZmE4NTViYWRkZDc4ODFmZjg0NWQzNzEwMGIzMmUzNTg4ZmZkY2E1NDkiLCJleHBpcmVzX2F0IjoiMjAyNi0xMi0xMVQyMDozMDowMFoiLCJwb2xpY3lfZGlnZXN0Ijoic2hhMjU2OmNhOGZjODU3NDI0MmRjYjdiNjE4YTg2NDZlODEzNzY3NDIzZjQwOWM4MzQ2ZmU0YmEwN2ExNTI0ZDE1MGI1NmYifSwic2NoZW1hIjoiYm9yZGVyLWFkbWlzc2lvbi1zdGFtcC92MSJ9LCJwcmVkaWNhdGVUeXBlIjoiaHR0cHM6Ly9taW5vcml0eS1wcm9waGV0LmRldi9ib3JkZXItYWRtaXNzaW9uL3YxIiwic3ViamVjdCI6W3siZGlnZXN0Ijp7InNoYTI1NiI6ImZiYmZiOTE4OWI0MWNiNDEzMjg3ZTdjODQ5M2Y4YzFjY2ZjNGQ0NmNhMWQ5OTIxMjExMTRjZWM4NGU0YTA0ZTUifSwibmFtZSI6ImFkbS0xODFmY2U0YTUyMGM1YTczZjc1ZjM4ODJjOWYzNDY4NyJ9XX0=",
+    "payloadType": "application/vnd.in-toto+json",
+    "signatures": [
+      {
+        "keyid": "border-stamp-key-1",
+        "sig": "6cZaP4VlVZbojtnqSzMVE0pM3KIp/mg6rSGDqw2hgxPF0g6pvmdeDD7+JfxBXL4i+Bo9LTAK3PwbdtRurc2HDQ=="
+      }
+    ]
   }
 }

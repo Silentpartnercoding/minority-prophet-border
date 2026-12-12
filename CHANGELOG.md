@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Underwriting check: one shared `policy_digest` function for admission, Gate
+  context and underwriting, so a bundle built from live `BorderAdmissionController`
+  output verifies unedited (it previously digested the whole policy object and
+  refused it).
+- Underwriting check now verifies signatures: the DSSE admission stamp, the
+  authority receipt and the human-control event, against verifier-supplied
+  `--trusted-keys`. No trusted keys or a bad signature refuses the affected
+  answers. New `border.signing` (Ed25519 document signatures, trusted-key file)
+  and `border.signed_fixtures` (real signed fixtures from live Border code).
+- `python -m border.underwriting` exits 1 when any answerable question is refused
+  and 2 on unreadable input. An unattended admission (`control_mode: autonomous`)
+  now answers UW-10.
+- Refresh the underwriting example bundle (generated and signed, no placeholder
+  signatures) and add `conformance/underwriting-example-keys.json`.
+- Update the pinned Gate in the `sandbox` extra to 280712a.
+- Correct SDK-test wording: the SDKs passed the altered messages as well-formed
+  (format checks, not authorisation); 3 of the 14 are state conditions.
+
 ## 0.2.0 — 2026-08-13
 
 - Add an optional provider-neutral Mandate adapter that binds independently

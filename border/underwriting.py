@@ -24,6 +24,13 @@ Two vocabularies are deliberately kept apart:
 - `answered` is a property of *this bundle* — whether the evidence in hand
   actually answers it.
 
+Digests alone do not prove who produced a record, so this also **verifies
+signatures**: the admission receipt through its DSSE stamp, the authority receipt
+and the human-control event through their Ed25519 signatures. Trust comes from a
+`TrustedKeys` file supplied by whoever runs the check, never from the bundle. With
+no trusted keys, or with a signature that does not verify, the affected questions
+are refused rather than answered.
+
 A question can be `DIRECT` and unanswered, which means the evidence was
 incomplete. It cannot be `NOT_COVERED` and answered.
 
@@ -44,7 +51,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .admission import document_digest
+from .admission import AdmissionError, document_digest, policy_digest, stamp_bindings
+from .dsse import ed25519_verifier, verify_envelope
+from .signing import TrustedKeys, verify_document
 
 UNDERWRITING_SCHEMA = "border.underwriting-evidence.v0.1"
 
@@ -126,7 +135,10 @@ class UnderwritingReport:
 # --- binding checks ------------------------------------------------------
 
 
-def _bound(receipt: Mapping[str, Any], field: str, document: Any) -> tuple[bool, str]:
+def _bound(
+    receipt: Mapping[str, Any], field: str, document: Any,
+    digest: Callable[[Any], str] = document_digest,
+) -> tuple[bool, str]:
     """Is `document` the one the admission receipt actually bound?"""
 
     recorded = receipt.get(field)
@@ -134,7 +146,7 @@ def _bound(receipt: Mapping[str, Any], field: str, document: Any) -> tuple[bool,
         return False, f"admission receipt has no {field}"
     if document is None:
         return False, f"{field} recorded but the document was not supplied"
-    actual = document_digest(document)
+    actual = digest(document)
     if actual != recorded:
         return False, f"binding_mismatch: {field} is {recorded}, supplied document digests to {actual}"
     return True, ""
@@ -154,12 +166,54 @@ def _chain(*records: Mapping[str, Any] | None) -> tuple[bool, tuple[str, ...]]:
     return (not problems), tuple(problems)
 
 
+class _Trust:
+    """Signature checks for one assessment, against keys the verifier supplied."""
+
+    NO_KEYS = "signature unverified: no trusted keys supplied (pass --trusted-keys)"
+
+    def __init__(self, bundle: Bundle, keys: TrustedKeys | None) -> None:
+        self.bundle, self.keys = bundle, keys
+        self._stamp: tuple[bool, str] | None = None
+
+    def stamp(self) -> tuple[bool, str]:
+        """Is the admission receipt the one Border's DSSE stamp actually signed?"""
+
+        if self._stamp is None:
+            self._stamp = self._check_stamp()
+        return self._stamp
+
+    def _check_stamp(self) -> tuple[bool, str]:
+        if self.keys is None:
+            return False, self.NO_KEYS
+        envelope = self.bundle.get("stamp")
+        if not isinstance(envelope, Mapping) or not envelope:
+            return False, "admission receipt is unsigned: bundle has no DSSE stamp"
+        receipt = self.bundle.get("admission_receipt") or {}
+        try:
+            statement = verify_envelope(dict(envelope), ed25519_verifier(dict(self.keys.role("border"))))
+            bindings = (statement.get("predicate") or {}).get("bindings") or {}
+            expected = stamp_bindings(dict(receipt), bindings.get("decision_point", ""))
+        except AdmissionError as exc:
+            return False, f"admission stamp: {exc}"
+        if bindings != expected:
+            return False, "binding_mismatch: the signed admission stamp does not match this admission receipt"
+        return True, ""
+
+    def document(self, role: str, document: Any) -> tuple[bool, str]:
+        if self.keys is None:
+            return False, self.NO_KEYS
+        if not isinstance(document, Mapping):
+            return False, f"{role} document not supplied"
+        ok, why = verify_document(document, self.keys.role(role))
+        return ok, (f"{role} signature: {why}" if why else "")
+
+
 # --- the questions -------------------------------------------------------
 
 Bundle = Mapping[str, Any]
 
 
-def _q_usage(b: Bundle) -> QuestionFinding:
+def _q_usage(b: Bundle, trust: _Trust) -> QuestionFinding:
     declaration = b.get("declaration") or {}
     purpose = declaration.get("purpose")
     action = declaration.get("action")
@@ -177,10 +231,10 @@ def _q_usage(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_autonomy(b: Bundle) -> QuestionFinding:
+def _q_autonomy(b: Bundle, trust: _Trust) -> QuestionFinding:
     policy = b.get("policy") or {}
     receipt = b.get("admission_receipt") or {}
-    bound, why = _bound(receipt, "policy_digest", b.get("policy"))
+    bound, why = _bound(receipt, "policy_digest", b.get("policy"), policy_digest)
     fields = {
         "requires_human_approval": policy.get("requires_human_approval"),
         "override_permitted": policy.get("override_permitted"),
@@ -204,10 +258,10 @@ def _q_autonomy(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_governance(b: Bundle) -> QuestionFinding:
+def _q_governance(b: Bundle, trust: _Trust) -> QuestionFinding:
     policy = b.get("policy") or {}
     receipt = b.get("admission_receipt") or {}
-    bound, why = _bound(receipt, "policy_digest", b.get("policy"))
+    bound, why = _bound(receipt, "policy_digest", b.get("policy"), policy_digest)
     fields = {
         "policy_id": policy.get("policy_id"),
         "policy_version": policy.get("policy_version"),
@@ -227,7 +281,7 @@ def _q_governance(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_data_scope(b: Bundle) -> QuestionFinding:
+def _q_data_scope(b: Bundle, trust: _Trust) -> QuestionFinding:
     declaration = b.get("declaration") or {}
     receipt = b.get("admission_receipt") or {}
     fields = {
@@ -248,7 +302,7 @@ def _q_data_scope(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_contracts(b: Bundle) -> QuestionFinding:
+def _q_contracts(b: Bundle, trust: _Trust) -> QuestionFinding:
     return QuestionFinding(
         "UW-05",
         "Do contracts address AI use?",
@@ -260,7 +314,7 @@ def _q_contracts(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_controls(b: Bundle) -> QuestionFinding:
+def _q_controls(b: Bundle, trust: _Trust) -> QuestionFinding:
     receipt = b.get("admission_receipt") or {}
     checks: dict[str, Any] = {"decision": receipt.get("decision")}
     problems: list[str] = []
@@ -269,10 +323,16 @@ def _q_controls(b: Bundle) -> QuestionFinding:
         ("authority_receipt_digest", b.get("authority")),
         ("policy_digest", b.get("policy")),
     ):
-        bound, why = _bound(receipt, field, document)
+        bound, why = _bound(
+            receipt, field, document, policy_digest if field == "policy_digest" else document_digest,
+        )
         checks[field + "_verified"] = bound
         if not bound:
             problems.append(why)
+    signed, why = trust.document("authority", b.get("authority"))
+    checks["authority_signature_verified"] = signed
+    if not signed:
+        problems.append(why)
     ok = not problems and receipt.get("decision") == "admit"
     if not problems and receipt.get("decision") != "admit":
         problems.append(f"decision is {receipt.get('decision')!r}, not 'admit'")
@@ -290,7 +350,7 @@ def _q_controls(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_third_party(b: Bundle) -> QuestionFinding:
+def _q_third_party(b: Bundle, trust: _Trust) -> QuestionFinding:
     consistent, problems = _chain(
         b.get("declaration"), b.get("authority"), b.get("admission_receipt")
     )
@@ -301,7 +361,13 @@ def _q_third_party(b: Bundle) -> QuestionFinding:
         "subject_id": receipt.get("subject_id"),
         "chain_consistent": consistent,
     }
-    ok = consistent and all(fields[k] is not None for k in ("principal_id", "delegation_id", "subject_id"))
+    signed, why = trust.document("authority", b.get("authority"))
+    fields["authority_signature_verified"] = signed
+    ok = signed and consistent and all(
+        fields[k] is not None for k in ("principal_id", "delegation_id", "subject_id")
+    )
+    if not signed:
+        problems = tuple(problems) + (why,)
     return QuestionFinding(
         "UW-07",
         "Third-party AI dependence and oversight",
@@ -309,13 +375,14 @@ def _q_third_party(b: Bundle) -> QuestionFinding:
         ok,
         fields,
         problems if problems else (() if ok else ("principal_id", "delegation_id", "subject_id")),
-        "authority only narrows across each hop. Unmodified A2A 1.1.0 / MCP 1.30.0 / "
-        "x402 2.25.0 accepted all four semantic substitutions at their admission surfaces, "
-        "so an enterprise on standard agent protocols has no protocol-level evidence here.",
+        "authority only narrows across each hop. In the published SDK test, the unmodified "
+        "A2A 1.1.0 / MCP 1.30.0 / x402 2.25.0 parsing and admission steps passed altered "
+        "messages as well-formed (they check format, not authorisation), so an enterprise "
+        "on standard agent protocols has no protocol-level evidence of authority here.",
     )
 
 
-def _q_continuity(b: Bundle) -> QuestionFinding:
+def _q_continuity(b: Bundle, trust: _Trust) -> QuestionFinding:
     return QuestionFinding(
         "UW-08",
         "Business reliance and alternative processes",
@@ -327,7 +394,7 @@ def _q_continuity(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_monitoring(b: Bundle) -> QuestionFinding:
+def _q_monitoring(b: Bundle, trust: _Trust) -> QuestionFinding:
     receipt = b.get("admission_receipt") or {}
     fields = {"issued_at": receipt.get("issued_at"), "expires_at": receipt.get("expires_at")}
     ok = all(v is not None for v in fields.values())
@@ -344,22 +411,29 @@ def _q_monitoring(b: Bundle) -> QuestionFinding:
     )
 
 
-def _q_accountability(b: Bundle) -> QuestionFinding:
+def _q_accountability(b: Bundle, trust: _Trust) -> QuestionFinding:
     receipt = b.get("admission_receipt") or {}
     event = b.get("control_event")
     mode = receipt.get("control_mode")
     if event is None:
-        answered = mode in ("none", None) and mode is not None
+        # The admission controller records an unattended admission as "autonomous"
+        # ("none" is accepted for older bundles). A receipt that names a control
+        # event digest but ships no event is NOT an unattended admission.
+        answered = mode in ("autonomous", "none") and receipt.get("control_event_digest") is None
         return QuestionFinding(
             "UW-10",
             "Who approved this, and were they permitted to?",
             Coverage.DIRECT,
             answered,
             {"control_mode": mode, "human_control_event": None},
-            () if answered else ("control_event absent while control_mode is " + repr(mode),),
+            () if answered else ("control_event absent while control_mode is " + repr(mode)
+                             + " / control_event_digest " + repr(receipt.get("control_event_digest")),),
             "no human intervention is claimed for this admission.",
         )
     bound, why = _bound(receipt, "control_event_digest", event)
+    signed, sig_why = trust.document("control", event)
+    if bound and not signed:
+        bound, why = False, sig_why
     fields = {
         "human_id": event.get("human_id"),
         "role": event.get("role"),
@@ -369,6 +443,7 @@ def _q_accountability(b: Bundle) -> QuestionFinding:
         "original_decision": event.get("original_decision"),
         "mode": event.get("mode"),
         "bound_to_admission": bound,
+        "control_signature_verified": signed,
     }
     required = ("human_id", "role", "authority_ref", "authentication_digest")
     missing = tuple(k for k in required if not fields.get(k))
@@ -400,11 +475,13 @@ _QUESTIONS: tuple[Callable[[Bundle], QuestionFinding], ...] = (
 )
 
 
-def assess(bundle: Bundle) -> UnderwritingReport:
+def assess(bundle: Bundle, trusted_keys: TrustedKeys | None = None) -> UnderwritingReport:
     """Answer every underwriting question from one admission bundle.
 
-    `bundle` carries `admission_receipt` and the documents it bound:
-    `declaration`, `authority`, `policy`, and optionally `control_event`.
+    `bundle` carries `admission_receipt`, its DSSE `stamp`, and the documents the
+    receipt bound: `declaration`, `authority`, `policy`, and optionally
+    `control_event`. `trusted_keys` are the public keys the *verifier* accepts;
+    without them (or with signatures that do not verify) answers are refused.
     """
 
     receipt = bundle.get("admission_receipt")
@@ -413,33 +490,64 @@ def assess(bundle: Bundle) -> UnderwritingReport:
     request_id = str(receipt.get("request_id") or "")
     if not request_id:
         raise ValueError("admission_receipt requires a request_id")
+    trust = _Trust(bundle, trusted_keys)
+    stamped, stamp_why = trust.stamp()
+    findings = []
+    for question in _QUESTIONS:
+        finding = question(bundle, trust)
+        if finding.coverage is not Coverage.NOT_COVERED:
+            evidence = {**finding.evidence, "admission_stamp_verified": stamped}
+            missing = finding.missing
+            answered = finding.answered and stamped
+            if not stamped and stamp_why not in missing:
+                missing = (stamp_why,) + tuple(missing)
+            finding = QuestionFinding(
+                finding.question_id, finding.question, finding.coverage, answered,
+                evidence, tuple(missing), finding.note,
+            )
+        findings.append(finding)
     return UnderwritingReport(
-        schema=UNDERWRITING_SCHEMA,
-        request_id=request_id,
-        findings=tuple(question(bundle) for question in _QUESTIONS),
+        schema=UNDERWRITING_SCHEMA, request_id=request_id, findings=tuple(findings),
     )
+
+
+EXIT_OK, EXIT_REFUSED, EXIT_BAD_INPUT = 0, 1, 2
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Answer agent-underwriting questions from a Border admission bundle"
+        description="Answer agent-underwriting questions from a Border admission bundle",
+        epilog="exit status: 0 every answerable question answered; 1 one or more refused "
+               "(edited, unsigned or untrusted evidence); 2 unreadable input",
     )
-    parser.add_argument("bundle", type=Path, help="JSON file with admission_receipt and bound documents")
+    parser.add_argument("bundle", type=Path, help="JSON file with admission_receipt, stamp and bound documents")
+    parser.add_argument("--trusted-keys", type=Path, metavar="FILE",
+                        help="public keys you trust (border-trusted-keys/v1). Without it, signatures "
+                             "cannot be verified and answers are refused")
     parser.add_argument("--quiet", action="store_true", help="print only the receipt digest")
     args = parser.parse_args(argv)
-    report = assess(json.loads(args.bundle.read_text(encoding="utf-8")))
+    try:
+        keys = TrustedKeys.load(args.trusted_keys) if args.trusted_keys else None
+        report = assess(json.loads(args.bundle.read_text(encoding="utf-8")), keys)
+    except (OSError, ValueError) as exc:  # json.JSONDecodeError is a ValueError
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
     receipt = report.receipt()
+    refused = bool(report.unanswered)
     if args.quiet:
         print(receipt["evidence_digest"])
-        return 0
-    print(json.dumps(receipt, indent=2, sort_keys=True))
-    summary = receipt["payload"]["summary"]
-    print(
-        f"\nanswered {summary['answered_count']}/{summary['question_count']}"
-        f"  unanswered={summary['unanswered']}  out_of_scope={summary['out_of_scope']}",
-        file=sys.stderr,
-    )
-    return 0
+    else:
+        print(json.dumps(receipt, indent=2, sort_keys=True))
+        summary = receipt["payload"]["summary"]
+        print(
+            f"\nanswered {summary['answered_count']}/{summary['question_count']}"
+            f"  unanswered={summary['unanswered']}  out_of_scope={summary['out_of_scope']}",
+            file=sys.stderr,
+        )
+    if refused:
+        print(f"REFUSED: {len(report.unanswered)} question(s) could not be answered from this evidence",
+              file=sys.stderr)
+    return EXIT_REFUSED if refused else EXIT_OK
 
 
 if __name__ == "__main__":  # pragma: no cover

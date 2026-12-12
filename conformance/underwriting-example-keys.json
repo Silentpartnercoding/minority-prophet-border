@@ -1,0 +1,23 @@
+{
+  "keys": {
+    "authority": {
+      "authority-key-1": {
+        "alg": "ed25519",
+        "public_key": "XWphkvaapycjyeYUU0KCzsGyadlgR7nPk0a8wt2LGIU="
+      }
+    },
+    "border": {
+      "border-stamp-key-1": {
+        "alg": "ed25519",
+        "public_key": "I0Rm1k7p+OhCjX8d2Wofi8uX8Hs7V09GxluQkI2at1k="
+      }
+    },
+    "control": {
+      "human-authority-key-1": {
+        "alg": "ed25519",
+        "public_key": "hQRkhq+psypjR6Kl5z6zIsaOTr8UNkIQDiS/i4McHLo="
+      }
+    }
+  },
+  "schema": "border-trusted-keys/v1"
+}
