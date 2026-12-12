@@ -10,11 +10,12 @@ license = "Apache-2.0"
 [project.optional-dependencies]
 conformance = [
   "jsonschema>=4.23,<5",
+  "cryptography>=42",
 ]
 sandbox = [
   "PyJWT[crypto]>=2.10,<3",
   "gunicorn>=23,<24",
-  "minority-prophet-gate @ https://github.com/Silentpartnercoding/minority-prophet-gate/archive/82a0e8765b71e41c4f29249f7025f0e21627c4f7.tar.gz",
+  "minority-prophet-gate @ https://github.com/Silentpartnercoding/minority-prophet-gate/archive/280712a488e8e612d147955a083f976defc7d9c3.tar.gz",
 ]
 
 [project.scripts]
