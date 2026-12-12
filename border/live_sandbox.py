@@ -28,6 +28,7 @@ from .admission import (
     AdmissionError,
     BorderAdmissionController,
     document_digest,
+    policy_digest,
     stamp_bindings,
     verify_gate_context,
 )
@@ -506,7 +507,7 @@ class InteropCheckpoint:
             "requires_human_approval": False,
             "override_permitted": False,
         }
-        policy = {**policy_material, "policy_digest": document_digest(policy_material)}
+        policy = {**policy_material, "policy_digest": policy_digest(policy_material)}
         border = BorderAdmissionController(
             verify_authority=lambda _: True,
             verify_control=lambda _: False,

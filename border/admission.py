@@ -24,6 +24,16 @@ def document_digest(value: object) -> str:
     return "sha256:" + hashlib.sha256(canonical_json(value)).hexdigest()
 
 
+def policy_digest(policy: dict[str, Any]) -> str:
+    """Digest of a runtime policy, excluding its own ``policy_digest`` field.
+
+    This is the single definition used by admission, Gate-context verification
+    and the underwriting check, so all three agree on what a policy digest is.
+    """
+
+    return document_digest({key: value for key, value in policy.items() if key != "policy_digest"})
+
+
 def _time(value: Any, field: str) -> datetime:
     if not isinstance(value, str):
         raise AdmissionError(f"{field} must be an RFC 3339 string")
@@ -182,8 +192,7 @@ class BorderAdmissionController:
             "policy_id", "policy_version", "policy_digest", "audience",
             "permitted_routes", "requires_human_approval", "override_permitted",
         ), "policy")
-        material = {key: value for key, value in policy.items() if key != "policy_digest"}
-        if policy["policy_digest"] != document_digest(material):
+        if policy["policy_digest"] != policy_digest(policy):
             raise AdmissionError("runtime policy digest mismatch")
         if policy["audience"] != declaration["audience"]:
             return False
@@ -299,9 +308,7 @@ def verify_gate_context(
     checks = {
         "declaration_digest": document_digest(declaration),
         "authority_receipt_digest": document_digest(authority),
-        "policy_digest": document_digest({
-            key: value for key, value in policy.items() if key != "policy_digest"
-        }),
+        "policy_digest": policy_digest(policy),
         "action_digest": document_digest(candidate_action),
         "control_event_digest": document_digest(control) if control is not None else None,
     }
