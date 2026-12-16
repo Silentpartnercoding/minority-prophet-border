@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from .admission import BorderAdmissionController, document_digest, policy_digest
-from .dsse import admission_statement, ed25519_signer, sign_envelope
+from .dsse import ed25519_verifier, admission_statement, ed25519_signer, sign_envelope
 from .signing import (
     TrustedKeys, document_verifier, fixture_seed, generate_private_key,
     public_key_bytes, sign_document,
@@ -33,6 +33,7 @@ KEY_IDS = {
     "authority": "authority-key-1", "control": "human-authority-key-1",
     "border": "border-stamp-key-1", "mandate": "owner:acme",
     "delegation": "delegation-key-1",
+    "policy": "operator-policy-key-1",
 }
 
 
@@ -64,7 +65,7 @@ def build_signed_admission(now: datetime | None = None, *, with_control: bool = 
     """Admit one action through the real controller and return a signed, checkable bundle."""
 
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
-    private, trusted = _keys(label, ("authority", "control", "border"))
+    private, trusted = _keys(label, ("authority", "control", "border", "policy"))
     action = {"type": "payment.release", "target": "vendor.example/invoices/123",
               "payload_digest": document_digest({"invoice": "123", "amount_minor": 8700})}
     declaration = {
@@ -88,6 +89,8 @@ def build_signed_admission(now: datetime | None = None, *, with_control: bool = 
         "requires_human_approval": with_control, "override_permitted": False,
     }
     policy["policy_digest"] = policy_digest(policy)
+    from .policy_attestation import sign_policy  # fix C1: operator-signed policy
+    policy_attestation = sign_policy(policy, KEY_IDS["policy"], ed25519_signer(private["policy"]))
     control = None
     if with_control:
         control = sign_document({
@@ -106,8 +109,9 @@ def build_signed_admission(now: datetime | None = None, *, with_control: bool = 
         # Deployer-owned decision: who may approve what. Here, only the named owner.
         human_is_authorized=lambda event: (event["human_id"], event["role"]) == ("human-1", "owner"),
         clock=lambda: now,
+        verify_policy=ed25519_verifier(dict(trusted.role("policy"))),
     )
-    result = controller.admit(declaration, authority, policy, control)
+    result = controller.admit(declaration, authority, policy, control, policy_attestation)
     if result.outcome != "admit":  # pragma: no cover - fixture construction bug
         raise RuntimeError(f"fixture was not admitted: {result.reason_codes}")
     stamp = sign_envelope(
@@ -115,7 +119,7 @@ def build_signed_admission(now: datetime | None = None, *, with_control: bool = 
         ed25519_signer(private["border"]),
     )
     bundle = {"admission_receipt": result.receipt, "stamp": stamp, "declaration": declaration,
-              "authority": authority, "policy": policy}
+              "authority": authority, "policy": policy, "policy_attestation": policy_attestation}
     if control is not None:
         bundle["control_event"] = control
     return SignedAdmission(bundle, trusted, private, controller, declaration, authority, policy, control, now)

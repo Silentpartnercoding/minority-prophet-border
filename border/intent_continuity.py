@@ -1,20 +1,33 @@
-"""Mandate v0.1 continuity across delegation and protocol translation.
+"""Mandate continuity across delegation and protocol translation.
 
-The construction is deliberately small.  A signed owner Mandate defines a
-bounded authority set.  Every signed hop names its predecessor and may only
-narrow that set.  Border emits one receipt for the exact final effect; a Gate
-must still verify, recheck currency, consume the nonce, and bind the receipt to
-the effect immediately before execution.
+v0.1 (legacy): one shared delegation key signs every hop. Refused by default;
+pass allow_legacy=True (compat vectors only).
+
+v0.2 (default, fix H3, 2026-12-16): the root Mandate binds the first actor's own
+Ed25519 public key; each hop is signed by the delegating actor's OWN key and
+binds the next actor's key. Actor keys must be distinct and must not be
+deployment role keys. The presenting agent signs a fresh proof of possession
+(agent-pop/v0.1) bound to the mandate, chain, effect and audience.
+
+Border emits one receipt for the exact final effect; a Gate must still verify,
+recheck currency (including hops, actors and keys), consume the use key, and
+bind the receipt to the effect immediately before execution. The receipt schema
+is unchanged (border-intent-continuity/v0.1).
 """
 
 from __future__ import annotations
 
-import copy
-from datetime import datetime, timezone
-from typing import Any, Callable
+import base64
+import binascii
+import hashlib
+from datetime import datetime, timezone, timedelta
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .admission import document_digest
-from .dsse import STATEMENT_TYPE, sign_envelope, verify_envelope
+from .admission import AdmissionError, document_digest
+from .dsse import (
+    STATEMENT_TYPE, ed25519_signer, ed25519_verifier, sign_envelope, verify_envelope,
+)
+from .signing import sign_document, verify_document
 
 
 class IntentContinuityError(ValueError):
@@ -34,12 +47,14 @@ MANDATE_FIELDS = frozenset({
     "machine_id", "task_id", "audience", "scope", "not_before", "expires_at",
     "issued_at", "nonce", "key_id", "signature",
 })
+MANDATE_V2_FIELDS = MANDATE_FIELDS | frozenset({"actor_pub"})
 HOP_FIELDS = frozenset({
     "schema", "hop_id", "from_actor_id", "from_actor_key_thumbprint",
     "to_actor_id", "to_actor_key_thumbprint", "to_machine_id", "task_id",
     "audience", "parent_digest", "protocol_in", "protocol_out", "scope",
     "not_before", "expires_at", "issued_at", "nonce", "key_id", "signature",
 })
+HOP_V2_FIELDS = HOP_FIELDS | frozenset({"from_actor_pub", "to_actor_pub"})
 EFFECT_FIELDS = frozenset({
     "task_id", "actor_id", "actor_key_thumbprint", "machine_id", "action",
     "destination", "method", "resource", "body_digest", "payment",
@@ -51,9 +66,17 @@ RECEIPT_FIELDS = frozenset({
     "final_machine_id", "audience", "final_effect_digest", "issued_at",
     "expires_at", "nonce",
 })
+POP_FIELDS = frozenset({
+    "schema", "mandate_id", "chain_digest", "effect_digest", "audience",
+    "nonce", "issued_at",
+})
+MANDATE_V2 = "mandate/v0.2"
+HOP_V2 = "mandate-delegation/v0.2"
 INTENT_CONTINUITY_PREDICATE_TYPE = (
     "https://minority-prophet.dev/border-intent-continuity/v0.1"
 )
+AGENT_POP_PREDICATE_TYPE = "https://minority-prophet.dev/agent-pop/v0.1"
+_BAD_PUB = "actor public key is not a canonical base64 32-byte Ed25519 key"
 
 
 def _time(value: Any, field: str) -> datetime:
@@ -120,6 +143,120 @@ def _effect_within(scope: dict[str, Any], effect: dict[str, Any]) -> None:
         raise IntentContinuityError("final payment amount exceeds mandate")
 
 
+def actor_pub_raw(pub: Any) -> bytes:
+    """Canonical base64 32-byte Ed25519 public key, or raise."""
+    if not isinstance(pub, str):
+        raise IntentContinuityError(_BAD_PUB)
+    try:
+        raw = base64.b64decode(pub, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise IntentContinuityError(_BAD_PUB) from exc
+    if len(raw) != 32 or base64.b64encode(raw).decode("ascii") != pub:
+        raise IntentContinuityError(_BAD_PUB)
+    return raw
+
+
+def actor_thumbprint(pub: str) -> str:
+    return "ed25519:" + hashlib.sha256(actor_pub_raw(pub)).hexdigest()
+
+
+def sign_as_actor(doc: Mapping[str, Any], private_key, actor_pub: str) -> dict[str, Any]:
+    """Sign a hop with the delegating actor's own key (key_id = its thumbprint)."""
+    return sign_document(doc, actor_thumbprint(actor_pub), private_key)
+
+
+def verify_actor_signed(doc: Mapping[str, Any], pub: str) -> bool:
+    try:
+        kid = actor_thumbprint(pub)
+        if not isinstance(doc, dict) or doc.get("key_id") != kid:
+            return False
+        return verify_document(doc, {kid: actor_pub_raw(pub)})[0]
+    except (IntentContinuityError, AdmissionError, ValueError, TypeError):
+        return False
+
+
+def chain_actor_keys(mandate: Mapping[str, Any],
+                     delegations: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    pubs = [mandate.get("actor_pub")] + [h.get("to_actor_pub") for h in delegations]
+    return {"pubs": pubs, "leaf_pub": pubs[-1] if pubs else None}
+
+
+def ed25519_key_pair_from_seed(seed32: bytes):
+    """Return (private_key, pub_b64) for tests and demos."""
+    from .signing import generate_private_key, public_key_bytes
+    priv = generate_private_key(seed32)
+    return priv, base64.b64encode(public_key_bytes(priv)).decode("ascii")
+
+
+def agent_pop_statement(p: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "_type": STATEMENT_TYPE,
+        "subject": [{
+            "name": "agent-pop:" + str(p.get("mandate_id") or ""),
+            "digest": {"sha256": document_digest(dict(p)).removeprefix("sha256:")},
+        }],
+        "predicateType": AGENT_POP_PREDICATE_TYPE,
+        "predicate": dict(p),
+    }
+
+
+def sign_agent_pop(binding: Mapping[str, Any], private_key, actor_pub: str) -> dict[str, Any]:
+    p = {
+        "schema": "agent-pop/v0.1",
+        "mandate_id": binding["mandate_id"],
+        "chain_digest": binding["chain_digest"],
+        "effect_digest": binding["effect_digest"],
+        "audience": binding["audience"],
+        "nonce": binding["nonce"],
+        "issued_at": binding["issued_at"],
+    }
+    return sign_envelope(agent_pop_statement(p), actor_thumbprint(actor_pub),
+                         ed25519_signer(private_key))
+
+
+def verify_agent_pop(
+    envelope: Any, *, actor_pub: str, expect: Mapping[str, Any],
+    now: datetime | None = None, max_age: timedelta = timedelta(seconds=60),
+    max_skew: timedelta = timedelta(seconds=5),
+) -> dict[str, Any]:
+    """Verify PoP against the leaf key and binding. Raises IntentContinuityError."""
+    if not isinstance(envelope, dict):
+        raise IntentContinuityError("agent proof of possession missing")
+    try:
+        raw = actor_pub_raw(actor_pub)
+        kid = actor_thumbprint(actor_pub)
+    except IntentContinuityError as exc:
+        raise IntentContinuityError("presenting agent has no bound public key") from exc
+    try:
+        st = verify_envelope(envelope, ed25519_verifier({kid: raw}),
+                             expected_predicate_type=AGENT_POP_PREDICATE_TYPE)
+    except Exception as exc:
+        raise IntentContinuityError(
+            "agent proof of possession is not signed by the presenting agent's "
+            f"bound key ({exc})") from exc
+    p = st.get("predicate")
+    if not isinstance(p, dict) or set(p) != POP_FIELDS or p.get("schema") != "agent-pop/v0.1":
+        raise IntentContinuityError("agent proof of possession has unknown or missing fields")
+    if st != agent_pop_statement(p):
+        raise IntentContinuityError(
+            "agent proof of possession statement does not match its predicate")
+    for field in ("mandate_id", "chain_digest", "effect_digest", "audience"):
+        if p.get(field) != expect.get(field):
+            raise IntentContinuityError(
+                "agent proof of possession is bound to a different " + field.replace("_", " "))
+    nonce = p.get("nonce")
+    if not isinstance(nonce, str) or not (16 <= len(nonce) <= 128):
+        raise IntentContinuityError("agent proof of possession nonce is invalid")
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    issued = _time(p["issued_at"], "pop.issued_at")
+    if issued > current + max_skew:
+        raise IntentContinuityError("agent proof of possession is dated in the future")
+    if current - issued > max_age:
+        raise IntentContinuityError(
+            f"agent proof of possession is stale (older than {int(max_age.total_seconds())} s)")
+    return p
+
+
 def prove_intent_continuity(
     mandate: dict[str, Any],
     delegations: list[dict[str, Any]],
@@ -129,14 +266,45 @@ def prove_intent_continuity(
     verify_delegation: Verify,
     mandate_is_current: IsCurrent,
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    allow_legacy: bool = False,
+    forbidden_keys: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Prove monotonic narrowing and bind it to one exact final effect."""
 
     now = clock().astimezone(timezone.utc)
-    if not isinstance(mandate, dict) or set(mandate) != MANDATE_FIELDS:
+    v2 = isinstance(mandate, dict) and mandate.get("schema") == MANDATE_V2
+    if not v2 and not allow_legacy:
+        if isinstance(mandate, dict) and mandate.get("schema") == "mandate/v0.1":
+            raise IntentContinuityError(
+                "legacy mandate/v0.1 chain (one shared delegation key) refused: "
+                "per-actor mandate/v0.2 required")
+        raise IntentContinuityError("Mandate has unknown schema")
+    expected_fields = MANDATE_V2_FIELDS if v2 else MANDATE_FIELDS
+    if not isinstance(mandate, dict) or set(mandate) != expected_fields:
         raise IntentContinuityError("Mandate has unknown or missing fields")
-    if mandate["schema"] != "mandate/v0.1" or not verify_mandate(mandate):
+    if (not v2 and mandate["schema"] != "mandate/v0.1") or not verify_mandate(mandate):
         raise IntentContinuityError("Mandate verification failed")
+
+    forbidden = set(forbidden_keys)
+    chain_pubs: set[str] = set()
+
+    def take_key(pub: str, label: str) -> None:
+        if pub in forbidden:
+            raise IntentContinuityError(
+                f"{label} is a shared deployment role key, not an actor's own key")
+        if pub in chain_pubs:
+            raise IntentContinuityError(
+                f"{label} reuses a key already in the chain (actor keys must be distinct)")
+        chain_pubs.add(pub)
+
+    actor_pub: str | None = None
+    if v2:
+        if mandate["actor_key_thumbprint"] != actor_thumbprint(mandate["actor_pub"]):
+            raise IntentContinuityError(
+                "Mandate actor_key_thumbprint does not match actor_pub")
+        take_key(mandate["actor_pub"], "Mandate actor_pub")
+        actor_pub = mandate["actor_pub"]
+
     if not mandate_is_current(mandate["mandate_id"]):
         raise IntentContinuityError("Mandate is revoked or indeterminate")
     root_start = _time(mandate["not_before"], "mandate.not_before")
@@ -149,21 +317,39 @@ def prove_intent_continuity(
         raise IntentContinuityError("Mandate nonce is invalid")
 
     scope = _validate_scope(mandate["scope"], "mandate.scope")
-    parent_digest = document_digest(mandate)
+    mandate_digest = document_digest(mandate)
+    parent_digest = mandate_digest
     actor = mandate["actor_id"]
     actor_key = mandate["actor_key_thumbprint"]
     machine = mandate["machine_id"]
     effective_expiry = root_expiry
     seen_nonces = {root_nonce}
+    hop_digests: list[str] = []
 
     if not delegations:
         raise IntentContinuityError("at least one delegation crossing is required")
     for index, hop in enumerate(delegations):
         label = f"delegation[{index}]"
-        if not isinstance(hop, dict) or set(hop) != HOP_FIELDS:
-            raise IntentContinuityError(f"{label} has unknown or missing fields")
-        if hop["schema"] != "mandate-delegation/v0.1" or not verify_delegation(hop):
-            raise IntentContinuityError(f"{label} verification failed")
+        if v2:
+            if (not isinstance(hop, dict) or set(hop) != HOP_V2_FIELDS
+                    or hop.get("schema") != HOP_V2):
+                raise IntentContinuityError(
+                    f"{label} must be a per-actor mandate-delegation/v0.2 hop with known fields")
+            if hop["from_actor_pub"] != actor_pub:
+                raise IntentContinuityError(
+                    f"{label} from_actor_pub is not the delegating actor's bound key")
+            if not verify_actor_signed(hop, actor_pub):  # type: ignore[arg-type]
+                raise IntentContinuityError(
+                    f"{label} is not signed by the delegating actor's own key")
+            if hop["to_actor_key_thumbprint"] != actor_thumbprint(hop["to_actor_pub"]):
+                raise IntentContinuityError(
+                    f"{label} to_actor_key_thumbprint does not match to_actor_pub")
+            take_key(hop["to_actor_pub"], f"{label} to_actor_pub")
+        else:
+            if not isinstance(hop, dict) or set(hop) != HOP_FIELDS:
+                raise IntentContinuityError(f"{label} has unknown or missing fields")
+            if hop["schema"] != "mandate-delegation/v0.1" or not verify_delegation(hop):
+                raise IntentContinuityError(f"{label} verification failed")
         if hop["parent_digest"] != parent_digest:
             raise IntentContinuityError(f"{label} parent substitution")
         if hop["from_actor_id"] != actor or hop["from_actor_key_thumbprint"] != actor_key:
@@ -186,7 +372,10 @@ def prove_intent_continuity(
         scope, effective_expiry = narrowed, expires
         actor, actor_key, machine = (
             hop["to_actor_id"], hop["to_actor_key_thumbprint"], hop["to_machine_id"])
+        if v2:
+            actor_pub = hop["to_actor_pub"]
         parent_digest = document_digest(hop)
+        hop_digests.append(parent_digest)
 
     if final_effect.get("task_id") != mandate["task_id"]:
         raise IntentContinuityError("final task/context substituted")
@@ -198,14 +387,12 @@ def prove_intent_continuity(
         raise IntentContinuityError("final machine substituted")
     _effect_within(scope, final_effect)
 
-    chain_digest = document_digest([document_digest(mandate)] + [
-        document_digest(hop) for hop in delegations
-    ])
+    chain_digest = document_digest([mandate_digest] + hop_digests)
     return {
         "schema": "border-intent-continuity/v0.1",
         "verification": "verified",
         "mandate_id": mandate["mandate_id"],
-        "mandate_digest": document_digest(mandate),
+        "mandate_digest": mandate_digest,
         "chain_digest": chain_digest,
         "owner_id": mandate["owner_id"],
         "task_id": mandate["task_id"],
@@ -218,6 +405,59 @@ def prove_intent_continuity(
         "expires_at": effective_expiry.isoformat().replace("+00:00", "Z"),
         "nonce": root_nonce,
     }
+
+
+def chain_revocation_keys(mandate: Mapping[str, Any],
+                          delegations: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Revocation ids a Gate must check atomically (H4, plus key:<thumbprint> for v0.2)."""
+    keys = [f"mandate:{mandate['mandate_id']}"]
+    actors: list[str] = [mandate.get("actor_id")]
+    for hop in delegations:
+        keys.append(f"hop:{hop['hop_id']}")
+        keys.append(f"delegation:{hop['hop_id']}")
+        actors += [hop.get("from_actor_id"), hop.get("to_actor_id")]
+    seen: set[str] = set()
+    for actor in actors:
+        if isinstance(actor, str) and actor and actor not in seen:
+            seen.add(actor)
+            keys.append(f"actor:{actor}")
+    if mandate.get("schema") == MANDATE_V2:
+        for pub in chain_actor_keys(mandate, delegations)["pubs"]:
+            if isinstance(pub, str):
+                keys.append(f"key:{actor_thumbprint(pub)}")
+    return keys
+
+
+def verify_agent_chain_for_gate(
+    receipt: Mapping[str, Any], mandate: Mapping[str, Any],
+    delegations: Sequence[Mapping[str, Any]], effect: Mapping[str, Any], pop: Any, *,
+    now: datetime | None = None, max_pop_age: timedelta = timedelta(seconds=60),
+) -> dict[str, Any]:
+    """Gate-side H3/H4 check: the chain reproduces the Border-signed receipt
+    (mandate_digest, chain_digest), the leaf key is the receipt's final key, and
+    the PoP is fresh and bound. Returns {pop_nonce, revocation_keys, leaf_key_thumbprint}.
+    """
+    if document_digest(dict(mandate)) != receipt.get("mandate_digest"):
+        raise IntentContinuityError("Gate: mandate does not match the receipt")
+    digests = [document_digest(dict(mandate))] + [document_digest(dict(h)) for h in delegations]
+    if document_digest(digests) != receipt.get("chain_digest"):
+        raise IntentContinuityError("Gate: delegation chain does not match the receipt")
+    result: dict[str, Any] = {
+        "revocation_keys": chain_revocation_keys(mandate, delegations),
+        "pop_nonce": None, "leaf_key_thumbprint": None,
+    }
+    if mandate.get("schema") == MANDATE_V2:
+        leaf = chain_actor_keys(mandate, delegations)["leaf_pub"]
+        thumb = actor_thumbprint(leaf)
+        if thumb != receipt.get("final_actor_key_thumbprint"):
+            raise IntentContinuityError("leaf agent key differs from the receipt")
+        p = verify_agent_pop(pop, actor_pub=leaf, expect={
+            "mandate_id": receipt.get("mandate_id"), "chain_digest": receipt.get("chain_digest"),
+            "effect_digest": document_digest(dict(effect)), "audience": receipt.get("audience"),
+        }, now=now, max_age=max_pop_age)
+        result["pop_nonce"] = p["nonce"]
+        result["leaf_key_thumbprint"] = thumb
+    return result
 
 
 def intent_continuity_statement(receipt: dict[str, Any]) -> dict[str, Any]:
@@ -251,3 +491,61 @@ def verify_intent_continuity_stamp(
     except Exception:
         return False
     return statement == intent_continuity_statement(receipt)
+
+
+def verify_agent_chain_for_action(
+    chain: Any, declaration: Mapping[str, Any], *, verify_root: Verify,
+    forbidden_keys: Iterable[str] = (), now: datetime | None = None,
+    max_pop_age: timedelta = timedelta(seconds=60),
+) -> dict[str, Any]:
+    """Human-approval path (fix H3): the declared agent (subject_id) must be the
+    leaf of a per-actor chain rooted in the principal's authority key, whose
+    effect is exactly the declared action, and must prove possession of its key.
+    chain = {mandate, delegations, effect, pop}. Port of JS verifyAgentChainForAction.
+    """
+    def G(m: str) -> AdmissionError:
+        return AdmissionError("agent chain rejected: " + m)
+    if (not isinstance(chain, Mapping) or not isinstance(chain.get("mandate"), dict)
+            or not isinstance(chain.get("delegations"), list) or not chain["delegations"]
+            or not isinstance(chain.get("effect"), dict)):
+        raise G("mandate, delegations and effect are required")
+    if len(chain["delegations"]) > 16:
+        raise G("more than 16 hops")
+    d = declaration if isinstance(declaration, Mapping) else {}
+    a = d.get("action") if isinstance(d.get("action"), Mapping) else {}
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    m, hops, e = chain["mandate"], chain["delegations"], chain["effect"]
+    try:
+        receipt = prove_intent_continuity(
+            m, hops, e, verify_mandate=verify_root, verify_delegation=lambda _: False,
+            mandate_is_current=lambda _: True, clock=lambda: current,
+            forbidden_keys=forbidden_keys)
+    except (IntentContinuityError, AdmissionError, KeyError, TypeError) as exc:
+        raise G(str(exc)) from exc
+    if m.get("owner_id") != d.get("principal_id"):
+        raise G("mandate owner is not the declared principal")
+    if m.get("audience") != d.get("audience"):
+        raise G("mandate audience is not the declared audience")
+    if m.get("task_id") != "task:" + str(d.get("request_id")):
+        raise G("mandate task is not this request")
+    if receipt["final_actor_id"] != d.get("subject_id"):
+        raise G("the presenting agent is not the declared subject")
+    if (e.get("action") != a.get("type") or e.get("destination") != a.get("target")
+            or e.get("body_digest") != a.get("payload_digest")
+            or e.get("resource") != "request:" + str(d.get("request_id"))):
+        raise G("chain effect is not the declared action")
+    keys = chain_actor_keys(m, hops)
+    try:
+        pop = verify_agent_pop(chain.get("pop"), actor_pub=keys["leaf_pub"], expect={
+            "mandate_id": receipt["mandate_id"], "chain_digest": receipt["chain_digest"],
+            "effect_digest": receipt["final_effect_digest"], "audience": d.get("audience"),
+        }, now=current, max_age=max_pop_age)
+    except IntentContinuityError as exc:
+        raise G(str(exc)) from exc
+    thumbs = [actor_thumbprint(p) for p in keys["pubs"]]
+    return {
+        "receipt": receipt, "pop": pop, "leaf_key_thumbprint": thumbs[-1],
+        "pop_digest": document_digest(chain["pop"]),
+        "revocation_keys": chain_revocation_keys(m, hops),
+    }
+

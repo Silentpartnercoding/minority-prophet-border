@@ -434,14 +434,16 @@ def _q_accountability(b: Bundle, trust: _Trust) -> QuestionFinding:
     signed, sig_why = trust.document("control", event)
     if bound and not signed:
         bound, why = False, sig_why
+    # a non-object control_event is refused, not a crash (matches the JS checker's get())
+    ev = event if isinstance(event, Mapping) else {}
     fields = {
-        "human_id": event.get("human_id"),
-        "role": event.get("role"),
-        "authority_ref": event.get("authority_ref"),
-        "co_approvers": event.get("co_approvers"),
-        "authentication_digest": event.get("authentication_digest"),
-        "original_decision": event.get("original_decision"),
-        "mode": event.get("mode"),
+        "human_id": ev.get("human_id"),
+        "role": ev.get("role"),
+        "authority_ref": ev.get("authority_ref"),
+        "co_approvers": ev.get("co_approvers"),
+        "authentication_digest": ev.get("authentication_digest"),
+        "original_decision": ev.get("original_decision"),
+        "mode": ev.get("mode"),
         "bound_to_admission": bound,
         "control_signature_verified": signed,
     }

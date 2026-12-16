@@ -88,7 +88,8 @@ class IntentContinuityTests(unittest.TestCase):
         return prove_intent_continuity(
             root, hops, effect, verify_mandate=lambda r: r.get("signature") == "verified",
             verify_delegation=lambda r: r.get("signature") == "verified",
-            mandate_is_current=lambda _id: current, clock=lambda: NOW)
+            mandate_is_current=lambda _id: current, clock=lambda: NOW,
+            allow_legacy=True)  # v0.1 vectors; v0.2: tests/test_security_fixes_2026_12_16.py
 
     def mutate(self, mutation):
         root, hops, effect = artifacts(); current = True

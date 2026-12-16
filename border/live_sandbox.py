@@ -439,6 +439,7 @@ class InteropCheckpoint:
         except Exception:
             return False
 
+
     def authorize(self, token: str, request: Mapping[str, Any]) -> dict[str, Any]:
         params = request.get("params")
         if not isinstance(params, dict) or params.get("name") != "interop.echo":
@@ -513,6 +514,9 @@ class InteropCheckpoint:
             verify_control=lambda _: False,
             human_is_authorized=lambda _: False,
             clock=self.clock,
+            # fix C1 (2026-12-16): this sandbox writes its own fixed policy in process
+            # (policy_material above); no caller-supplied policy reaches this path.
+            allow_unattested_policy=True,
         )
         admission = border.admit(declaration, authority, policy)
         if admission.outcome != "admit" or admission.receipt is None:
@@ -540,6 +544,10 @@ class InteropCheckpoint:
                     receipt["expires_at"].replace("Z", "+00:00"))
             ),
             now=self.clock(),
+            allow_unattested_policy=True,  # sandbox-owned policy, see above
+            # The sandbox already enforces one durable effect via its grant/token layer;
+            # allow_reuse=True here keeps Gate retries of the same admission idempotent.
+            allow_reuse=True
         )
         gate = self.selective_decide(
             self.DeterministicDecision(

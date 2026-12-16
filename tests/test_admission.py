@@ -102,6 +102,8 @@ def controller(authority_ok=True, control_ok=True, human_ok=True):
         verify_control=lambda _record: control_ok,
         human_is_authorized=lambda _record: human_ok,
         clock=lambda: NOW,
+        # pre-C1 behaviour under test here; C1 itself: tests/test_security_fixes_2026_12_16.py
+        allow_unattested_policy=True,
     )
 
 
@@ -235,7 +237,7 @@ class AdmissionTests(unittest.TestCase):
             bindings, admitted.receipt, request, signed, routes, request["action"], None,
             verify_border_stamp=lambda _bindings: True,
             authority_is_current=lambda _authority: True,
-            now=NOW,
+            now=NOW, allow_unattested_policy=True, allow_reuse=True,
         )
 
         changed_action = copy.deepcopy(request["action"])
@@ -245,14 +247,14 @@ class AdmissionTests(unittest.TestCase):
                 bindings, admitted.receipt, request, signed, routes, changed_action, None,
                 verify_border_stamp=lambda _bindings: True,
                 authority_is_current=lambda _authority: True,
-                now=NOW,
+                now=NOW, allow_unattested_policy=True, allow_reuse=True,
             )
         with self.assertRaisesRegex(AdmissionError, "revoked or stale"):
             verify_gate_context(
                 bindings, admitted.receipt, request, signed, routes, request["action"], None,
                 verify_border_stamp=lambda _bindings: True,
                 authority_is_current=lambda _authority: False,
-                now=NOW,
+                now=NOW, allow_unattested_policy=True, allow_reuse=True,
             )
 
     def test_downstream_gate_rejects_bad_stamp_and_expired_admission(self):
@@ -266,7 +268,7 @@ class AdmissionTests(unittest.TestCase):
                 bindings, admitted.receipt, request, signed, routes, request["action"], None,
                 verify_border_stamp=lambda _bindings: False,
                 authority_is_current=lambda _authority: True,
-                now=NOW,
+                now=NOW, allow_unattested_policy=True, allow_reuse=True,
             )
         with self.assertRaisesRegex(AdmissionError, "admission expired"):
             verify_gate_context(
@@ -274,6 +276,7 @@ class AdmissionTests(unittest.TestCase):
                 verify_border_stamp=lambda _bindings: True,
                 authority_is_current=lambda _authority: True,
                 now=datetime(2026, 8, 5, 20, 31, tzinfo=timezone.utc),
+                allow_unattested_policy=True, allow_reuse=True,
             )
 
 

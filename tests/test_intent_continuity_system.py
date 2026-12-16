@@ -43,7 +43,7 @@ class IntentContinuitySystemTests(unittest.TestCase):
         receipt = prove_intent_continuity(
             mandate, hops, effect, verify_mandate=lambda _r: True,
             verify_delegation=lambda _r: True, mandate_is_current=lambda _id: True,
-            clock=lambda: NOW)
+            clock=lambda: NOW, allow_legacy=True)
         key = b"intent-continuity-system-key-material"
         envelope = stamp_intent_continuity(
             receipt, "border-system", hmac_sha256_signer(key))
@@ -52,7 +52,8 @@ class IntentContinuitySystemTests(unittest.TestCase):
         gate = authorize_continuous_effect(
             receipt, effect, expected_audience="vendor.example",
             verify_border_receipt=lambda r: verify_intent_continuity_stamp(r, envelope, verifier),
-            mandate_is_current=lambda _id: True, nonce_store=nonces, now=NOW)
+            mandate_is_current=lambda _id: True, nonce_store=nonces, now=NOW,
+            require_agent_chain=False)
         action = RuntimeAction("effect:invoice-123", "http.request",
                                "https://vendor.example/payments",
                                receipt["final_effect_digest"], "idem:invoice-123")
@@ -64,7 +65,8 @@ class IntentContinuitySystemTests(unittest.TestCase):
         replay = authorize_continuous_effect(
             receipt, effect, expected_audience="vendor.example",
             verify_border_receipt=lambda r: verify_intent_continuity_stamp(r, envelope, verifier),
-            mandate_is_current=lambda _id: True, nonce_store=nonces, now=NOW)
+            mandate_is_current=lambda _id: True, nonce_store=nonces, now=NOW,
+            require_agent_chain=False)
         self.assertEqual("block", replay.action)
         RuntimeController().apply(replay, RuntimeAction(
             "effect:replay", "http.request", "https://vendor.example/payments",

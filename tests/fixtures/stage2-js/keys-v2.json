@@ -1,0 +1,24 @@
+{
+  "schema": "border-trusted-keys/v1",
+  "keys": {
+    "authority": {
+      "demo-authority-key-1": {
+        "alg": "ed25519",
+        "public_key": "kLsvN7HXi7zjc3WRgEyU4rf4VZt7JllobRChyfnf3Fk="
+      }
+    },
+    "control": {
+      "demo-approval-service-key-1": {
+        "alg": "ed25519",
+        "public_key": "SnY8icH9cNhGI6fifc2RkPLVuNTr78XMS3FFdZ0sXdU="
+      }
+    },
+    "border": {
+      "border-stamp-key-1": {
+        "alg": "ed25519",
+        "public_key": "stcEwfpjGDjqLpmMs28zXGS16tx3xkR7NvES1R9jH8I="
+      }
+    }
+  },
+  "note": "DEMO public keys of this demo deployment (authority, approval service, Border stamp). In real use, get these from the insured's deployment out of band, never from the bundle."
+}

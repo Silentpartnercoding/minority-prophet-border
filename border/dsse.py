@@ -75,6 +75,8 @@ def verify_envelope(
         raise AdmissionError("unknown DSSE payload type")
     try:
         payload = base64.b64decode(envelope["payload"], validate=True)
+        if base64.b64encode(payload).decode("ascii") != envelope["payload"]:
+            raise ValueError("non-canonical base64 payload")
         signatures = envelope["signatures"]
     except (KeyError, TypeError, ValueError) as exc:
         raise AdmissionError("malformed DSSE envelope") from exc
@@ -87,6 +89,9 @@ def verify_envelope(
             key_id = item["keyid"]
             signature = base64.b64decode(item["sig"], validate=True)
         except (KeyError, TypeError, ValueError):
+            continue
+        # fix L1 (2026-12-16): non-canonical (malleable) base64 signature text is not accepted
+        if not isinstance(key_id, str) or base64.b64encode(signature).decode("ascii") != item["sig"]:
             continue
         if verify(key_id, pae, signature):
             verified = True

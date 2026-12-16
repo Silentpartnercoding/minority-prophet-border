@@ -194,6 +194,7 @@ class SignedContinuityTests(unittest.TestCase):
         return prove_intent_continuity(
             mandate or c.mandate, hops or c.delegations, effect or c.effect,
             mandate_is_current=lambda _id: current, clock=lambda: c.now, **c.verifiers(),
+            allow_legacy=True,  # signed v0.1 continuity fixture
         )
 
     def test_really_signed_chain_is_admitted(self) -> None:

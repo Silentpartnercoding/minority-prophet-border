@@ -1,0 +1,18 @@
+{
+  "schema": "border-trusted-keys/v1",
+  "keys": {
+    "gate": {
+      "gate-pass-key-1": {
+        "alg": "ed25519",
+        "public_key": "S1gPPlf+FuQ/+9pQupmKj5mSS2iZDeQloVF1Fs1BuyA="
+      }
+    },
+    "policy": {
+      "demo-operator-policy-key-1": {
+        "alg": "ed25519",
+        "public_key": "uCRKznl1a4OJqzA3fcSpUPwv7j7lzBZGAO8EpnjHMzw="
+      }
+    }
+  },
+  "note": "DEMO public key of this demo's Gate (signs Gate passes and refusals)."
+}

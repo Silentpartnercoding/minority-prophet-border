@@ -70,6 +70,6 @@ class OpenIDAiimTests(unittest.TestCase):
                   "requires_human_approval": False, "override_permitted": False}
         policy["policy_digest"] = document_digest(policy)
         with self.assertRaises(AdmissionError):
-            BorderAdmissionController(lambda _: True, lambda _: True, lambda _: True, clock=lambda: NOW).admit(declaration, authority, policy)
+            BorderAdmissionController(lambda _: True, lambda _: True, lambda _: True, clock=lambda: NOW, allow_unattested_policy=True).admit(declaration, authority, policy)
 
 if __name__ == "__main__": unittest.main()

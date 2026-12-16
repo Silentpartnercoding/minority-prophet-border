@@ -29,7 +29,7 @@ from .jcs import canonicalize
 
 SIGNATURE_DOMAIN = b"border-document-signature/v1\n"
 TRUSTED_KEYS_SCHEMA = "border-trusted-keys/v1"
-ROLES = ("authority", "control", "border", "mandate", "delegation")
+ROLES = ("authority", "control", "border", "mandate", "delegation", "policy", "gate")  # policy: fix C1; gate: Gate decision records
 
 
 def _crypto():
@@ -102,6 +102,9 @@ def verify_document(document: Mapping[str, Any], keys: Mapping[str, bytes]) -> t
         return False, f"key_id {key_id!r} is not in the trusted keys for this role"
     try:
         sig = base64.b64decode(signature, validate=True)
+        # fix L1 (2026-12-16): only the canonical base64 text of the signature is accepted
+        if base64.b64encode(sig).decode("ascii") != signature:
+            return False, "signature is not canonical base64 (malleable spelling refused)"
         public_cls.from_public_bytes(raw).verify(sig, signing_payload(document))
     except (InvalidSignature, ValueError, binascii.Error):
         return False, "signature does not verify (document altered, wrong key, or not a real signature)"

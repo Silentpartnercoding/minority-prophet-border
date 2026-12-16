@@ -66,7 +66,7 @@ class FourPairSystemConformanceTests(unittest.TestCase):
         combinations = []
         for authority_index, authority in enumerate(authorities()):
             admission = BorderAdmissionController(lambda _: True, lambda _: True, lambda _: True,
-                                                  clock=lambda: NOW).admit(
+                                                  clock=lambda: NOW, allow_unattested_policy=True).admit(
                                                       declaration(), authority, policy())
             self.assertEqual(admission.outcome, "admit")
             subject = admission.receipt["admission_id"]

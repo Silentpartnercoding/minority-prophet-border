@@ -68,7 +68,15 @@ class BorderAdmissionController:
         verify_control: Callable[[dict[str, Any]], bool],
         human_is_authorized: Callable[[dict[str, Any]], bool],
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        *,
+        verify_policy: Callable[[str, bytes, bytes], bool] | None = None,
+        allow_unattested_policy: bool = False,
     ) -> None:
+        # fix C1 (2026-12-16): a policy is accepted only with an operator signature
+        # (DSSE, operator "policy" role) unless the caller explicitly opts out
+        # (allow_unattested_policy=True, legacy/test only).
+        self.verify_policy = verify_policy
+        self.allow_unattested_policy = allow_unattested_policy
         self.verify_authority = verify_authority
         self.verify_control = verify_control
         self.human_is_authorized = human_is_authorized
@@ -81,6 +89,7 @@ class BorderAdmissionController:
         authority: dict[str, Any],
         policy: dict[str, Any],
         control: dict[str, Any] | None = None,
+        policy_attestation: dict[str, Any] | None = None,
     ) -> AdmissionResult:
         attempt_digest = document_digest({
             "declaration": declaration,
@@ -89,10 +98,20 @@ class BorderAdmissionController:
             "control": control,
         })
         nonce = declaration.get("nonce")
-        if isinstance(nonce, str) and nonce in self._admissions:
+        # fix L2 (2026-12-16): a non-string or short nonce used to skip the replay check
+        if not isinstance(nonce, str) or len(nonce) < 16:
+            raise AdmissionError("declaration nonce must be a string of at least 16 characters")
+        self._check_policy_attestation(policy, policy_attestation)
+        if nonce in self._admissions:
             previous_digest, previous_receipt = self._admissions[nonce]
             if previous_digest != attempt_digest:
                 raise AdmissionError("declaration nonce replay with substituted material")
+            # fix L3 (2026-12-16): re-check the time windows before returning the cached admit
+            now_c = self.clock()
+            cached_action = self._validate_declaration(declaration, now_c)
+            self._validate_authority(authority, declaration, cached_action, now_c)
+            if control is not None and not now_c < _time(control.get("expires_at"), "control.expires_at"):
+                raise AdmissionError("human control event is not currently active")
             return AdmissionResult("admit", (), previous_receipt)
         now = self.clock()
         action_digest = self._validate_declaration(declaration, now)
@@ -136,6 +155,16 @@ class BorderAdmissionController:
         }
         self._admissions[declaration["nonce"]] = (attempt_digest, receipt)
         return AdmissionResult("admit", (), receipt)
+
+    def _check_policy_attestation(self, policy: dict[str, Any],
+                                  policy_attestation: dict[str, Any] | None) -> None:
+        if self.allow_unattested_policy:
+            return
+        if self.verify_policy is None:
+            raise AdmissionError(
+                "policy is not operator-signed: no operator policy key configured (fix C1)")
+        from .policy_attestation import verify_policy_attestation
+        verify_policy_attestation(policy, policy_attestation, self.verify_policy)
 
     @staticmethod
     def _validate_declaration(declaration: dict[str, Any], now: datetime) -> str:
@@ -289,8 +318,22 @@ def verify_gate_context(
     verify_border_stamp: Callable[[dict[str, Any]], bool],
     authority_is_current: Callable[[dict[str, Any]], bool],
     now: datetime | None = None,
-) -> None:
-    """Fail closed when a downstream Gate no longer sees the admitted trip."""
+    *,
+    policy_attestation: dict[str, Any] | None = None,
+    verify_policy: Callable[[str, bytes, bytes], bool] | None = None,
+    allow_unattested_policy: bool = False,
+    single_use_store: Any = None,
+    allow_reuse: bool = False,
+) -> list[str]:
+    """Fail closed when a downstream Gate no longer sees the admitted trip.
+
+    Fix C1 (2026-12-16): the policy must carry an operator signature
+    (policy_attestation, verified with verify_policy) unless allow_unattested_policy.
+    Fix C2 (2026-12-16): after every check passes, the declaration nonce and the
+    human-control nonce are consumed atomically in single_use_store
+    (consume_all); a second use is refused. allow_reuse=True restores the old
+    behaviour (legacy/test only). Returns the single-use keys consumed.
+    """
 
     if not verify_border_stamp(bindings):
         raise AdmissionError("Border stamp signature verification failed")
@@ -317,3 +360,22 @@ def verify_gate_context(
             raise AdmissionError(f"Gate {field} mismatch")
     if candidate_action != declaration.get("action"):
         raise AdmissionError("Gate candidate action differs from declaration")
+    if not allow_unattested_policy:
+        if verify_policy is None:
+            raise AdmissionError(
+                "policy is not operator-signed: no operator policy key configured (fix C1)")
+        from .policy_attestation import verify_policy_attestation
+        verify_policy_attestation(policy, policy_attestation, verify_policy)
+    if allow_reuse:
+        return []
+    from .single_use import single_use_keys
+    keys = single_use_keys(declaration, control)
+    if single_use_store is None:
+        raise AdmissionError("single-use store required at Gate (fix C2)")
+    try:
+        first, used = single_use_store.consume_all(keys, admission_receipt.get("admission_id", ""))
+    except Exception as exc:
+        raise AdmissionError("single-use store unavailable") from exc
+    if not first:
+        raise AdmissionError(f"approval already used (single-use): {used}")
+    return keys

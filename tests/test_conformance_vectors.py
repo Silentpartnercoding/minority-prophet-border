@@ -48,6 +48,7 @@ class ConformanceVectorTests(unittest.TestCase):
                     verify_control=lambda _record: True,
                     human_is_authorized=lambda _record: True,
                     clock=lambda: clock,
+                    allow_unattested_policy=True,  # published v1 vectors predate C1
                 )
                 expected = case["expected"]
                 if expected["kind"] == "error":

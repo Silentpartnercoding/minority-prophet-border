@@ -17,6 +17,12 @@
         "alg": "ed25519",
         "public_key": "hQRkhq+psypjR6Kl5z6zIsaOTr8UNkIQDiS/i4McHLo="
       }
+    },
+    "policy": {
+      "operator-policy-key-1": {
+        "alg": "ed25519",
+        "public_key": "vrIr5ylRjbWG4AKMzxs8yW61B14PQugIEOGPA+RV52E="
+      }
     }
   },
   "schema": "border-trusted-keys/v1"

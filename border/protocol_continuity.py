@@ -127,6 +127,9 @@ def prove_protocol_continuity(mandate: dict, a2a_message: dict, mcp_request: dic
         mandate, [a2a, mcp], effect, verify_mandate=verify_mandate,
         verify_delegation=lambda _hop: True, mandate_is_current=mandate_is_current,
         clock=clock,
+        # The A2A/MCP protocol mapping still emits v0.1 hops (one shared verifier);
+        # a per-actor v0.2 mapping is not built yet, so this path opts into legacy.
+        allow_legacy=True,
     )
 
 
